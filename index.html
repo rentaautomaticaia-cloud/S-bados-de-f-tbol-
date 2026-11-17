@@ -406,27 +406,6 @@
   .roster-row input[type=text]{ flex:1; min-width:0; padding:6px 7px; font-size:12.5px; }
   .roster-row .btn-xs{ flex:0 0 auto; padding:5px 7px; font-size:10.5px; white-space:nowrap; }
   .roster-row .btn-icon{ flex:0 0 auto; padding:5px 6px; font-size:11px; min-width:26px; }
-  .modal.roster-sheet{ height:88vh; max-height:88vh; padding:0; display:flex; flex-direction:column; overflow:hidden; }
-  .rs-head{ display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:16px 14px 12px; border-bottom:1px solid var(--line); }
-  .rs-head h3{ margin:0 0 3px; }
-  .rs-sub{ font-family:'JetBrains Mono'; font-size:10px; color:var(--cyan); letter-spacing:0.3px; }
-  .rs-close{ width:30px; height:30px; flex:0 0 auto; border-radius:50%; border:1px solid var(--line); background:var(--surface-2); color:var(--chalk-dim); cursor:pointer; font-size:12px; }
-  .rs-close:active{ transform:scale(0.92); }
-  .rs-add{ padding:12px 14px; background:var(--surface-2); border-bottom:1px solid var(--line); }
-  .rs-add-label{ font-family:'JetBrains Mono'; font-size:9px; font-weight:700; letter-spacing:0.6px; text-transform:uppercase; color:var(--gold); margin-bottom:7px; }
-  .rs-add-row{ display:flex; gap:8px; }
-  .rs-add-row input{ flex:1; min-width:0; }
-  .rs-add-row .btn{ flex:0 0 auto; }
-  .rs-tags{ display:flex; gap:6px; margin-top:8px; }
-  .rs-tag{ flex:1; padding:6px 4px; border-radius:20px; border:1px solid rgba(136,146,166,0.5); background:transparent; color:var(--chalk-dim); font-size:11px; font-weight:600; cursor:pointer; white-space:nowrap; }
-  .rs-tag.active{ border-color:var(--gold); color:var(--gold); background:rgba(0,245,160,0.1); }
-  .rs-body{ flex:1; min-height:0; overflow-y:auto; padding:12px 14px 8px; }
-  .rs-bulk:empty{ display:none; }
-  .rs-bulk{ margin-bottom:10px; }
-  .rs-hint{ font-size:11px; color:var(--chalk-dim); margin:0 0 10px; }
-  .rs-search{ width:100%; margin-bottom:8px; }
-  .rs-body .roster-row{ padding:8px 0; }
-  .rs-foot{ padding:10px 14px 16px; border-top:1px solid var(--line); background:var(--surface); }
 
   .toast{position:fixed; bottom:88px; left:50%; transform:translateX(-50%); background:var(--surface-3); border:1px solid var(--win); color:var(--win); padding:8px 14px; border-radius:30px; font-size:12.5px; font-weight:600; z-index:200; opacity:0; pointer-events:none; transition:opacity .25s ease; box-shadow:0 0 16px rgba(0,245,160,0.3);}
   .toast.show{opacity:1;}
@@ -500,11 +479,12 @@ let state = { data: { sabado: { roster: [], weeks: [] }, semana: { campeonatos: 
 let mode = "home";
 let tab = "sabado";
 let campTab = "fechas";
+let campLobby = false; // true = pantalla con la lista de campeonatos
 let historyViewId = null;
 let navStack = [];
 
 // ---- Navegación "Atrás" (mantiene el estado de la app, sin recargar) ----
-function snapshotNav(){ return { mode, tab, campTab, historyViewId }; }
+function snapshotNav(){ return { mode, tab, campTab, campLobby, historyViewId }; }
 function pushNav(){
   navStack.push(snapshotNav());
   try{ history.pushState({ navDepth: navStack.length }, ''); }catch(e){}
@@ -512,7 +492,7 @@ function pushNav(){
 function goBack(){
   if(navStack.length===0) return;
   const prev = navStack.pop();
-  mode = prev.mode; tab = prev.tab; campTab = prev.campTab; historyViewId = prev.historyViewId;
+  mode = prev.mode; tab = prev.tab; campTab = prev.campTab; campLobby = !!prev.campLobby; historyViewId = prev.historyViewId;
   render();
 }
 const BACK_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>`;
@@ -868,57 +848,9 @@ function campPlayerInscripcionInstallment(){
   return roundUpTo(quota / cfg.numFechas, cfg.redondeo);
 }
 
-// Cuánto ha aportado a inscripción un jugador en las fechas ANTERIORES a f.
-// En cada fecha, lo primero que se cobra es el arbitraje; lo que sobre cuenta como inscripción
-// (incluye abonos adelantados cuando alguien da de más).
-function playerInscPagadaAntes(playerId, f){
-  const fechas = campFechas();
-  const idx = fechas.findIndex(x=>x.id===f.id);
-  let total = 0;
-  for(let i=0; i<idx; i++){
-    const fi = fechas[i];
-    const arbPer = fechaArbitrajePorJugador(fi);
-    const row = fi.rows.find(x=>x.playerId===playerId && x.arrived && !x.isGK);
-    if(!row) continue;
-    total += Math.max(0, (row.dio||0) - arbPer);
-  }
-  return total;
-}
-// Inscripción recaudada (de todo el plantel) en las fechas ANTERIORES a f.
-function campInscRecaudadaAntes(f){
-  const fechas = campFechas();
-  const idx = fechas.findIndex(x=>x.id===f.id);
-  let total = 0;
-  for(let i=0; i<idx; i++){
-    const fi = fechas[i];
-    const arbPer = fechaArbitrajePorJugador(fi);
-    fi.rows.forEach(row=>{
-      if(!row.arrived || row.isGK) return;
-      total += Math.max(0, (row.dio||0) - arbPer);
-    });
-  }
-  return total;
-}
-// Insc: lo que le corresponde pagar a ESTE jugador en ESTA fecha.
-// - Normalmente es la cuota por fecha.
-// - Si ya pagó (o abonó por adelantado) toda su inscripción, es $0: solo paga arbitraje.
-// - Nunca se le cobra más de lo que le falta para completar su cuota total.
-// - En la última fecha del campeonato se cobra todo lo que aún le falte.
-function fechaInscripcionPorJugador(f, playerId){
-  const cfg = campConfig();
-  if(!cfg) return 0;
-  const quota = campPlayerInscripcionQuota();
-  if(quota<=0) return 0;
-  const faltante = Math.max(0, quota - playerInscPagadaAntes(playerId, f));
-  if(faltante<=0) return 0;
-  const installment = campPlayerInscripcionInstallment();
-  const esUltima = (fechaIndex(f)+1) >= cfg.numFechas;
-  let cobro = esUltima ? faltante : Math.min(installment, faltante);
-  // Si entre todos ya se completó la inscripción total del campeonato (porque otros dieron de más),
-  // a nadie se le cobra más inscripción: solo arbitraje.
-  const faltanteGlobal = Math.max(0, cfg.inscripcionTotal - campInscRecaudadaAntes(f));
-  cobro = Math.min(cobro, faltanteGlobal);
-  return Math.round(cobro);
+// Insc: cuota fija por fecha (no depende de la fecha en sí, es la misma para todo el plantel)
+function fechaInscripcionPorJugador(f){
+  return campPlayerInscripcionInstallment();
 }
 // Arbitraje: se sigue dividiendo solo entre quienes llegaron ESE día. No lleva registro
 // histórico -- se recoge y se paga el mismo día, punto.
@@ -934,7 +866,7 @@ function fechaArbitrajePorJugador(f){
 function rowDebido(r, f){
   if(!r.arrived || r.isGK) return { arbitraje:0, inscripcion:0, total:0 };
   const arb = fechaArbitrajePorJugador(f);
-  const insc = fechaInscripcionPorJugador(f, r.playerId);
+  const insc = fechaInscripcionPorJugador(f);
   return { arbitraje: arb, inscripcion: insc, total: arb+insc };
 }
 function rowSaldo(r, f){
@@ -1008,7 +940,6 @@ function campTotals(){
   const quota = campPlayerInscripcionQuota();
   const installment = campPlayerInscripcionInstallment();
 
-  const inscCompleta = cfg ? (inscripcionRecaudadaTotal >= cfg.inscripcionTotal) : false;
   Object.values(players).forEach(pl=>{
     if(pl.isGK){ pl.leToca = 0; pl.debeInsc = 0; return; }
     if(pl.archived){
@@ -1020,12 +951,9 @@ function campTotals(){
     // (inscripción total del campeonato repartida entre el plantel de campo ACTIVO).
     pl.leToca = quota;
     pl.debeInsc = pl.leToca - pl.insc;
-    // Si la inscripción total ya está completa, lo que a este jugador le falta ya lo cubrieron otros
-    pl.cubierto = (inscCompleta && pl.debeInsc > 0);
   });
 
   const inscripcionTotal = cfg ? cfg.inscripcionTotal : 0;
-  const cobradoDeMas = Math.max(0, inscripcionRecaudadaTotal - inscripcionTotal);
   const inscripcionPendienteTotal = Math.max(0, inscripcionTotal - inscripcionRecaudadaTotal);
   const fechasJugadas = fechas.filter(f=>f.phase==='finalizado').length;
   const fechasRestantes = cfg ? Math.max(0, cfg.numFechas - fechasJugadas) : 0;
@@ -1034,7 +962,7 @@ function campTotals(){
 
   return {
     players: Object.values(players),
-    excedente, cobradoDeMas, inscCompleta, inscripcionRecaudadaTotal, inscripcionPendienteTotal,
+    excedente, inscripcionRecaudadaTotal, inscripcionPendienteTotal,
     inscripcionTotal, fechasJugadas, fechasRestantes,
     cuotaPorJugador: quota, cuotaPorFecha: installment, numJugadoresCampo
   };
@@ -1180,6 +1108,22 @@ function render(){
     return;
   }
 
+  if(mode==='semana' && campLobby){
+    app.innerHTML = `
+      <div class="wrap content" id="content">
+        <div class="back-bar">
+          ${navStack.length>0 ? `<button class="back-btn" id="globalBackBtn" title="Atrás" aria-label="Atrás">${BACK_ICON_SVG}</button>` : ''}
+          <button class="back-btn" id="homeBtn" title="Inicio" aria-label="Inicio">🏠</button>
+        </div>
+        <div id="modeContent">${renderCampeonatoLobby()}</div>
+      </div>`;
+    const gbL = document.getElementById('globalBackBtn'); if(gbL) gbL.onclick = goBack;
+    const hbL = document.getElementById('homeBtn'); if(hbL) hbL.onclick = goHome;
+    wireCampeonatoLobby();
+    requestAnimationFrame(()=>window.scrollTo(0, savedScroll.win));
+    return;
+  }
+
   if(mode==='database'){
     app.innerHTML = `
       <div class="wrap content" id="content">
@@ -1227,8 +1171,10 @@ function render(){
   if(homeBtn) homeBtn.onclick = goHome;
   document.querySelectorAll('.tabbar [data-tab]').forEach(b=>{ b.onclick = ()=>{ if(tab!==b.dataset.tab){ pushNav(); tab=b.dataset.tab; historyViewId=null; render(); } }; });
   document.querySelectorAll('.tabbar [data-camptab]').forEach(b=>{ b.onclick = ()=>{ if(campTab!==b.dataset.camptab){ pushNav(); campTab=b.dataset.camptab; historyViewId=null; render(); } }; });
-  const campSelectorBtn = document.getElementById('campeonatoSelectorBtn');
-  if(campSelectorBtn) campSelectorBtn.onclick = ()=>{ openModal(campeonatoSwitcherModalHtml()); wireCampeonatoSwitcherModal(); };
+  const campLobbyBtn = document.getElementById('campLobbyBtn');
+  if(campLobbyBtn) campLobbyBtn.onclick = goCampeonatoLobby;
+  const campRenameBtn = document.getElementById('campRenameBtn');
+  if(campRenameBtn) campRenameBtn.onclick = ()=>{ const c = activeCampeonato(); if(c) openCampeonatoRename(c.id); };
   const content = document.getElementById('modeContent');
   if(mode==='sabado'){
     content.innerHTML = tab==='sabado' ? renderSabado() : renderHistorial();
@@ -1247,7 +1193,7 @@ function render(){
 
 function goHome(){
   pushNav();
-  mode='home'; tab='sabado'; campTab='fechas'; historyViewId=null;
+  mode='home'; tab='sabado'; campTab='fechas'; campLobby=false; historyViewId=null;
   render();
 }
 
@@ -1289,6 +1235,8 @@ function wireHomeScreen(){
       pushNav();
       mode = el.dataset.home;
       tab='sabado'; campTab='fechas'; historyViewId=null;
+      // Al entrar a Campeonato: si hay 2 o más, primero se elige cuál; si hay 1, se entra directo
+      campLobby = (mode==='semana' && semanaData().campeonatos.length!==1);
       render();
     };
   });
@@ -1728,50 +1676,35 @@ function rosterListHtml(w){
   return html;
 }
 
-function rosterCountText(w){
-  const n = roster().length;
-  const conv = w ? w.rows.filter(r=>!r.waitlist).length : 0;
-  return `${n} jugador${n===1?'':'es'}` + (w ? ` · ${conv} convocado${conv===1?'':'s'} hoy` : '');
-}
-
 function rosterEditorModal(){
   const w = getCurrentWeek();
   const convocados = w ? w.rows.filter(r=>!r.waitlist).map(r=>roster().find(p=>p.id===r.playerId)).filter(p=>p && p.phone) : [];
-  const bulk = w ? (convocados.length>0
-      ? `<button class="btn btn-wsp btn-block" id="bulkWspBtn">📢 Recordar a todos los convocados (${convocados.length})</button>`
-      : `<p class="rs-hint">Agrega números de WhatsApp a los convocados de hoy para poder recordarles a todos de una.</p>`)
-    : '';
-  return `<div class="modal-bg" id="modalBg"><div class="modal roster-sheet">
-    <div class="rs-head">
-      <div>
-        <h3>Plantel · ${modeInfo().tabLabel}</h3>
-        <div class="rs-sub" id="rosterCount">${rosterCountText(w)}</div>
-      </div>
-      <button class="rs-close" id="closeRosterX" aria-label="Cerrar">✕</button>
+  let html = `<div class="modal-bg" id="modalBg"><div class="modal">
+    <h3>Plantel · ${modeInfo().tabLabel}</h3>
+    <p>${w ? 'Toca "+ Hoy" para convocar a alguien al partido activo.' : 'Crea un partido en la pestaña Partido para poder convocar desde aquí.'}</p>
+    <div id="bulkReminderBox" style="margin-bottom:10px;">
+      ${w ? (convocados.length>0
+        ? `<button class="btn btn-wsp btn-block" id="bulkWspBtn">📢 Recordar a todos los convocados (${convocados.length})</button>`
+        : `<p style="font-size:11px;color:var(--chalk-dim);">Agrega números de WhatsApp a los convocados de hoy para poder recordarles a todos de una.</p>`)
+      : ''}
     </div>
-    <div class="rs-add">
-      <div class="rs-add-label">Nuevo miembro</div>
-      <div class="rs-add-row">
-        <input type="text" id="rosterAddInput" placeholder="Nombre del jugador" autocomplete="off">
-        <button class="btn btn-gold" id="rosterAddBtn">Agregar</button>
-      </div>
-      <div class="rs-tags">
-        <button type="button" class="rs-tag active" data-tag="normal">⚽🏃 Normal</button>
-        <button type="button" class="rs-tag" data-tag="pro">🥇🏆 Pro</button>
-        <button type="button" class="rs-tag" data-tag="gk">🥅 Arquero</button>
-      </div>
-      <input type="hidden" id="rosterAddTag" value="normal">
+    <input type="text" id="rosterSearch" placeholder="Buscar..." style="width:100%; margin-bottom:10px;">
+    <div id="rosterList">${rosterListHtml(w)}</div>
+    ${roster().length===0 ? `<p style="color:var(--chalk-dim); font-size:12px; padding:8px 0;">Todavía no hay jugadores en el plantel.</p>` : ''}
+    <div class="add-strip" style="border:none; padding:10px 0 0; background:none;">
+      <input type="text" id="rosterAddInput" placeholder="Nuevo jugador...">
+      <select id="rosterAddTag" class="btn btn-outline btn-xs">
+        <option value="normal">⚽🏃 Normal</option>
+        <option value="pro">🥇🏆 Pro</option>
+        <option value="gk">🥅 Arq.</option>
+      </select>
+      <button class="btn btn-gold btn-xs" id="rosterAddBtn">+</button>
     </div>
-    <div class="rs-body">
-      <div id="bulkReminderBox" class="rs-bulk">${bulk}</div>
-      <input type="text" id="rosterSearch" class="rs-search" placeholder="Buscar en el plantel...">
-      <div id="rosterList">${rosterListHtml(w)}</div>
-      ${roster().length===0 ? `<p class="rs-hint">Todavía no hay jugadores en el plantel. Agrega el primero arriba.</p>` : ''}
-    </div>
-    <div class="rs-foot">
+    <div class="modal-actions">
       <button class="btn btn-gold btn-block" id="closeRosterBtn">Listo</button>
     </div>
   </div></div>`;
+  return html;
 }
 
 function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
@@ -2583,8 +2516,6 @@ function wireRosterModal(){
     const w = getCurrentWeek();
     const list = q('#rosterList');
     if(list) list.innerHTML = rosterListHtml(w);
-    const cnt = q('#rosterCount');
-    if(cnt) cnt.textContent = rosterCountText(w);
     wireRows();
     applyFilter();
   }
@@ -2689,23 +2620,14 @@ function wireRosterModal(){
   function addRoster(){
     const inp = q('#rosterAddInput');
     const name = (inp.value||'').trim();
-    if(!name){ inp.focus(); return; }
+    if(!name) return;
     const tagVal = q('#rosterAddTag').value;
     roster().push({id:uid(), name, isGK: tagVal==='gk', isPro: tagVal==='pro'});
     saveData();
-    inp.value = '';
-    refreshList();
-    showToast(`${name} agregado al plantel`);
-    setTimeout(()=>{ const i=q('#rosterAddInput'); if(i) i.focus(); }, 0);
+    closeModal();
+    openModal(rosterEditorModal());
+    wireRosterModal();
   }
-  qa('.rs-tag').forEach(b=>{
-    b.onclick = ()=>{
-      q('#rosterAddTag').value = b.dataset.tag;
-      qa('.rs-tag').forEach(x=>x.classList.toggle('active', x===b));
-    };
-  });
-  const closeX = q('#closeRosterX');
-  if(closeX) closeX.onclick = ()=>{ closeModal(); render(); };
   if(addBtn) addBtn.onclick = addRoster;
   const addInput = q('#rosterAddInput');
   if(addInput) addInput.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); addRoster(); } });
@@ -2715,103 +2637,136 @@ function wireRosterModal(){
 }
 
 /* ================= CAMPEONATO: RENDER ================= */
+function goCampeonatoLobby(){
+  pushNav();
+  campLobby = true; historyViewId = null;
+  render();
+}
+function enterCampeonato(id){
+  pushNav();
+  semanaData().activeId = id;
+  campLobby = false; campTab = 'fechas'; historyViewId = null;
+  saveData(); render();
+}
+
+// Barra dentro de un campeonato: volver a la lista + nombre (se toca para renombrar)
 function campeonatoSelectorBarHtml(){
   const c = activeCampeonato();
-  const sd = semanaData();
   const nombre = c ? c.nombre : 'Sin campeonato';
-  const extra = sd.campeonatos.length>1 ? ` <span style="color:var(--chalk-dim); font-weight:400;">(${sd.campeonatos.length} campeonatos)</span>` : '';
   return `<div class="csb-chamfer">
-    <div class="camp-selector-bar" id="campeonatoSelectorBtn">
-      <span class="csb-name">🏆 ${escapeHtml(nombre)}${extra}</span>
-      <span class="csb-chevron">▾ cambiar / crear</span>
+    <div class="camp-selector-bar" style="cursor:default;">
+      <span class="csb-name" id="campRenameBtn" style="cursor:pointer; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">🏆 ${escapeHtml(nombre)} <span style="color:var(--chalk-dim); font-weight:400;">✎</span></span>
+      <span class="csb-chevron" id="campLobbyBtn" style="cursor:pointer; flex:0 0 auto;">☰ campeonatos</span>
     </div>
   </div>`;
 }
 
-function campeonatoSwitcherModalHtml(){
+// Pantalla de entrada: lista de campeonatos disponibles
+function renderCampeonatoLobby(){
   const sd = semanaData();
-  let html = `<div class="modal-bg" id="modalBg"><div class="modal">
-    <h3>🏆 Tus campeonatos</h3>
-    <p>Cada campeonato tiene su propio plantel, configuración, fechas y estadísticas.</p>
-    <div id="campeonatoList">`;
+  let html = `<div style="text-align:center; padding:6px 0 14px;">
+      <div style="font-size:38px; line-height:1;">🏆</div>
+      <div class="mini-title" style="font-size:11.5px; margin-top:8px; letter-spacing:1.2px;">Tus campeonatos</div>
+      <div style="font-size:11.5px; color:var(--chalk-dim); margin-top:4px;">Cada uno tiene su plantel, finanzas, fechas y estadísticas</div>
+    </div>`;
   sd.campeonatos.forEach(c=>{
-    const active = c.id===sd.activeId;
-    html += `<div class="roster-row">
-      <input type="text" data-campeonato-name="${c.id}" value="${escapeAttr(c.nombre)}" style="flex:1;">
-      ${active
-        ? `<span class="btn btn-xs btn-gold" style="pointer-events:none;">✓ Activo</span>`
-        : `<button class="btn btn-xs btn-outline" data-select-campeonato="${c.id}">Usar</button>`}
-      ${sd.campeonatos.length>1 ? `<button class="btn btn-xs btn-danger" data-delete-campeonato="${c.id}">🗑</button>` : ''}
+    const jugadores = c.roster.filter(p=>!p.archived).length;
+    const jugadas = c.fechas.filter(f=>f.phase==='finalizado').length;
+    const total = c.config ? c.config.numFechas : null;
+    const sub = c.config
+      ? `${jugadores} jugador${jugadores===1?'':'es'} · ${jugadas}${total?'/'+total:''} fecha${jugadas===1?'':'s'}`
+      : `${jugadores} jugador${jugadores===1?'':'es'} · Sin configurar`;
+    html += `<div class="home-option" data-enter-campeonato="${c.id}" style="gap:10px; padding:14px;">
+      <div class="home-option-icon" style="background:rgba(123,97,255,0.16); color:var(--purple);">🏆</div>
+      <div class="home-option-text">
+        <div class="home-option-title" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(c.nombre)}</div>
+        <div class="home-option-sub">${sub}</div>
+      </div>
+      <button class="btn btn-xs btn-outline" data-rename-campeonato="${c.id}" title="Cambiar nombre" aria-label="Cambiar nombre">✎</button>
+      ${sd.campeonatos.length>1 ? `<button class="btn btn-xs btn-danger" data-delete-campeonato="${c.id}" title="Eliminar" aria-label="Eliminar">🗑</button>` : ''}
+      <div class="home-option-arrow">›</div>
     </div>`;
   });
-  html += `</div>
-    <div style="margin-top:12px; border-top:1px solid var(--line); padding-top:12px;">
-      <p style="margin-bottom:6px;">Crear un campeonato nuevo (independiente)</p>
+  html += `<div style="margin-top:16px; border-top:1px solid var(--line); padding-top:14px;">
+      <p style="margin-bottom:6px; font-size:12px; color:var(--chalk-dim);">Crear un campeonato nuevo (independiente)</p>
       <input type="text" id="newCampeonatoNameInput" placeholder="Ej: Liga Municipal 2026" style="width:100%; margin-bottom:8px;">
-      <button class="btn btn-gold btn-block" id="createCampeonatoBtn">+ Crear nuevo campeonato</button>
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-outline btn-block" id="closeCampeonatoSwitcherBtn">Cerrar</button>
-    </div>
-  </div></div>`;
+      <button class="btn btn-gold btn-block" id="createCampeonatoBtn">+ Crear campeonato</button>
+    </div>`;
   return html;
 }
 
-function wireCampeonatoSwitcherModal(){
-  const q = sel => document.querySelector(sel);
+function wireCampeonatoLobby(){
   const qa = sel => document.querySelectorAll(sel);
   const sd = semanaData();
 
-  qa('[data-campeonato-name]').forEach(inp=>{
-    inp.onchange = ()=>{
-      const c = sd.campeonatos.find(x=>x.id===inp.dataset.campeonatoName);
-      if(c) c.nombre = inp.value.trim() || c.nombre;
-      saveData();
-    };
+  qa('[data-enter-campeonato]').forEach(card=>{
+    card.onclick = ()=> enterCampeonato(card.dataset.enterCampeonato);
   });
-
-  qa('[data-select-campeonato]').forEach(btn=>{
-    btn.onclick = ()=>{
-      pushNav();
-      sd.activeId = btn.dataset.selectCampeonato;
-      saveData(); closeModal();
-      campTab='fechas'; historyViewId=null; render();
-      showToast('Campeonato cambiado ✓');
-    };
+  qa('[data-rename-campeonato]').forEach(btn=>{
+    btn.onclick = (e)=>{ e.stopPropagation(); openCampeonatoRename(btn.dataset.renameCampeonato); };
   });
-
   qa('[data-delete-campeonato]').forEach(btn=>{
-    btn.onclick = ()=>{
-      const id = btn.dataset.deleteCampeonato;
-      const c = sd.campeonatos.find(x=>x.id===id);
-      openModal(`<div class="modal-bg" id="modalBg"><div class="modal">
-        <h3>¿Eliminar "${escapeHtml(c?c.nombre:'')}"?</h3>
-        <p>Se borrarán su plantel, configuración y todas sus fechas. Esta acción no se puede deshacer.</p>
-        <div class="modal-actions">
-          <button class="btn btn-outline btn-block" id="cancelDeleteCampBtn">Cancelar</button>
-          <button class="btn btn-danger btn-block" id="confirmDeleteCampBtn">Eliminar</button>
-        </div>
-      </div></div>`);
-      q('#cancelDeleteCampBtn').onclick = ()=>{ openModal(campeonatoSwitcherModalHtml()); wireCampeonatoSwitcherModal(); };
-      q('#confirmDeleteCampBtn').onclick = ()=>{
-        sd.campeonatos = sd.campeonatos.filter(x=>x.id!==id);
-        if(sd.activeId===id) sd.activeId = sd.campeonatos[0] ? sd.campeonatos[0].id : null;
-        saveData(); closeModal();
-        campTab='fechas'; historyViewId=null; render();
-        showToast('Campeonato eliminado');
-      };
-    };
+    btn.onclick = (e)=>{ e.stopPropagation(); openCampeonatoDelete(btn.dataset.deleteCampeonato); };
   });
 
-  q('#createCampeonatoBtn').onclick = ()=>{
-    const name = q('#newCampeonatoNameInput').value;
-    newCampeonato(name);
-    saveData(); closeModal();
-    campTab='fechas'; historyViewId=null; render();
-    showToast('Nuevo campeonato creado ✓');
+  const create = ()=>{
+    const input = document.getElementById('newCampeonatoNameInput');
+    const c = newCampeonato(input ? input.value : '');
+    saveData();
+    enterCampeonato(c.id);
+    showToast('Campeonato creado ✓');
   };
+  document.getElementById('createCampeonatoBtn').onclick = create;
+  document.getElementById('newCampeonatoNameInput').addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); create(); } });
+}
 
-  q('#closeCampeonatoSwitcherBtn').onclick = closeModal;
+function openCampeonatoRename(id){
+  const sd = semanaData();
+  const c = sd.campeonatos.find(x=>x.id===id);
+  if(!c) return;
+  openModal(`<div class="modal-bg" id="modalBg"><div class="modal">
+    <h3>✎ Cambiar nombre</h3>
+    <p>Solo cambia el nombre; plantel, finanzas y fechas se mantienen.</p>
+    <input type="text" id="renameCampInput" value="${escapeAttr(c.nombre)}" maxlength="60" style="width:100%; margin-bottom:4px;">
+    <div class="modal-actions">
+      <button class="btn btn-outline btn-block" id="cancelRenameCampBtn">Cancelar</button>
+      <button class="btn btn-gold btn-block" id="saveRenameCampBtn">Guardar</button>
+    </div>
+  </div></div>`);
+  const input = document.getElementById('renameCampInput');
+  input.focus(); input.select();
+  const save = ()=>{
+    const v = input.value.trim();
+    if(!v){ showToast('Escribe un nombre'); return; }
+    c.nombre = v;
+    saveData(); closeModal(); render();
+    showToast('Nombre actualizado ✓');
+  };
+  document.getElementById('saveRenameCampBtn').onclick = save;
+  document.getElementById('cancelRenameCampBtn').onclick = ()=>{ closeModal(); };
+  input.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); save(); } });
+}
+
+function openCampeonatoDelete(id){
+  const sd = semanaData();
+  const c = sd.campeonatos.find(x=>x.id===id);
+  if(!c) return;
+  openModal(`<div class="modal-bg" id="modalBg"><div class="modal">
+    <h3>¿Eliminar "${escapeHtml(c.nombre)}"?</h3>
+    <p>Se borrarán su plantel, configuración, finanzas y todas sus fechas. Esta acción no se puede deshacer.</p>
+    <div class="modal-actions">
+      <button class="btn btn-outline btn-block" id="cancelDeleteCampBtn">Cancelar</button>
+      <button class="btn btn-danger btn-block" id="confirmDeleteCampBtn">Eliminar</button>
+    </div>
+  </div></div>`);
+  document.getElementById('cancelDeleteCampBtn').onclick = closeModal;
+  document.getElementById('confirmDeleteCampBtn').onclick = ()=>{
+    sd.campeonatos = sd.campeonatos.filter(x=>x.id!==id);
+    if(sd.activeId===id) sd.activeId = sd.campeonatos[0] ? sd.campeonatos[0].id : null;
+    saveData(); closeModal();
+    campLobby = true; campTab='fechas'; historyViewId=null; render();
+    showToast('Campeonato eliminado');
+  };
 }
 
 function renderCampeonato(){
@@ -2839,7 +2794,7 @@ function campConfigSummaryBar(cfg){
     <h2 style="font-size:12px;">Config. del campeonato <button class="btn btn-outline btn-xs" id="editCampConfigBtn">⚙️ Editar</button></h2>
     <div style="font-size:11.5px; color:var(--chalk-dim); line-height:1.7;">
       Arbitraje: $${fmt(cfg.arbitraje)} por fecha, entre quienes llegaron ese día (no lleva registro)<br>
-      Inscripción: $${fmt(cfg.inscripcionTotal)} repartida entre los ${n} jugadores de campo del plantel → $${fmt(quota)} c/u en ${cfg.numFechas} fechas ($${fmt(installment)} por fecha; si ya pagó su cuota completa, solo paga arbitraje)<br>
+      Inscripción: $${fmt(cfg.inscripcionTotal)} repartida entre los ${n} jugadores de campo del plantel → $${fmt(quota)} c/u en ${cfg.numFechas} fechas ($${fmt(installment)} por fecha)<br>
       Redondeo: múltiplos de $${fmt(cfg.redondeo)}
     </div>
   </div>`;
@@ -3019,11 +2974,7 @@ function renderCampFinanzas(){
     <div class="stat-chip"><div class="slabel">Fechas jugadas</div><div class="sval">${t.fechasJugadas}</div></div>
     <div class="stat-chip"><div class="slabel">Fechas restantes</div><div class="sval">${t.fechasRestantes}</div></div>
     <div class="stat-chip gold"><div class="slabel">Excedente redondeo</div><div class="sval">$${fmt(t.excedente)}</div></div>
-    ${t.cobradoDeMas>0 ? `<div class="stat-chip win"><div class="slabel">Cobrado de más</div><div class="sval">$${fmt(t.cobradoDeMas)}</div></div>` : ''}
   </div>`;
-  if(t.inscCompleta){
-    html += `<div style="font-size:11px; color:var(--chalk-dim); margin:6px 0;">✅ La inscripción total ya está completa. Nadie paga más inscripción, solo arbitraje. Quien aparece como "cubierto" quedó debiendo, pero lo cubrieron otros que dieron de más.</div>`;
-  }
 
 
   html += `<div class="eyebrow" style="margin:12px 0 6px;">Por jugador · inscripción: cuánto le toca, cuánto ha dado y cuánto le falta</div>`;
@@ -3042,8 +2993,8 @@ function renderCampFinanzas(){
   });
   sortedPlayers.forEach(p=>{
     const falta = p.debeInsc; // positivo = debe, negativo = a favor
-    const faltaColor = p.cubierto ? 'var(--chalk-dim)' : falta>0 ? 'var(--lose)' : falta<0 ? 'var(--win)' : 'var(--chalk-dim)';
-    const faltaTxt = p.archived ? '—' : (p.cubierto ? 'cubierto' : falta>0 ? '-$'+fmt(falta) : falta<0 ? '+$'+fmt(-falta) : '$0');
+    const faltaColor = falta>0 ? 'var(--lose)' : falta<0 ? 'var(--win)' : 'var(--chalk-dim)';
+    const faltaTxt = p.archived ? '—' : (falta>0 ? '-$'+fmt(falta) : falta<0 ? '+$'+fmt(-falta) : '$0');
     const sinFechas = p.fechasJugadas===0;
     html += `<tr class="${p.isGK?'row-gk':''}" style="${p.archived?'opacity:0.55;':''}">
       <td class="col-name sticky-col"><span class="rname">${p.isGK?'🥅 ':'⚽ '}${escapeHtml(p.name)}${p.archived?' <span style="color:var(--chalk-dim);font-weight:400;font-size:9px;">(archivado)</span>':(sinFechas && !p.isGK?' <span style="color:var(--chalk-dim);font-weight:400;font-size:9px;">(no ha pagado)</span>':'')}</span></td>
