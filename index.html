@@ -852,21 +852,54 @@ function campPlayerInscripcionInstallment(){
 function fechaInscripcionPorJugador(f){
   return campPlayerInscripcionInstallment();
 }
-// Arbitraje: se sigue dividiendo solo entre quienes llegaron ESE día. No lleva registro
-// histórico -- se recoge y se paga el mismo día, punto.
+// Aportes de arqueros: lo que pongan cubre primero el arbitraje del día
+// (hasta el valor total del arbitraje). El resto se reparte entre los jugadores de campo que llegaron.
+function campGkDioTotal(f){ return campGkArrived(f).reduce((s,r)=>s+(r.dio||0),0); }
+function campGkArbCover(f){ const cfg=campConfig(); return cfg ? Math.min(campGkDioTotal(f), cfg.arbitraje) : 0; }
+// Lo que los arqueros ponen de más del arbitraje: queda como plata recibida de inscripción (no baja la cuota de nadie)
+function campGkExcedente(f){ const cfg=campConfig(); return cfg ? Math.max(0, campGkDioTotal(f)-cfg.arbitraje) : 0; }
+
+// Arbitraje: se divide entre quienes llegaron ESE día, descontando lo que ya pusieron los arqueros
 function fechaArbitrajePorJugador(f){
   const cfg = campConfig();
   if(!cfg) return 0;
   const field = campFieldArrived(f);
   if(field.length===0) return 0;
-  return roundUpTo(cfg.arbitraje / field.length, cfg.redondeo);
+  const restante = Math.max(0, cfg.arbitraje - campGkArbCover(f));
+  return roundUpTo(restante / field.length, cfg.redondeo);
 }
 
-// Lo que debe pagar un jugador puntual en una fecha puntual
+// Aporte de inscripción de una fila: lo que dio menos su arbitraje del día
+function campAporteInscRow(r, f){
+  if(!r.arrived || r.isGK) return 0;
+  const dio = r.dio||0;
+  const arbPagado = Math.min(dio, fechaArbitrajePorJugador(f));
+  return dio - arbPagado;
+}
+
+// Cuánto le falta aún de su cuota de inscripción, contando solo fechas ANTERIORES a esta
+function campInscRestanteAntes(playerId, f){
+  const quota = campPlayerInscripcionQuota();
+  const idx = fechaIndex(f);
+  const previas = idx>0 ? campFechas().slice(0, idx) : [];
+  let pagado = 0;
+  previas.forEach(pf=>{
+    pf.rows.forEach(r=>{ if(r.playerId===playerId) pagado += campAporteInscRow(r, pf); });
+  });
+  return Math.max(0, quota - pagado);
+}
+
+// Lo que debe pagar un jugador puntual en una fecha puntual.
+// La inscripción se cobra en cuota del día, pero NUNCA más de lo que le falta de su cuota total:
+// si ya completó su inscripción, deja de cobrársele.
 function rowDebido(r, f){
   if(!r.arrived || r.isGK) return { arbitraje:0, inscripcion:0, total:0 };
+  const cfg = campConfig();
   const arb = fechaArbitrajePorJugador(f);
-  const insc = fechaInscripcionPorJugador(f);
+  const cuota = fechaInscripcionPorJugador(f);
+  const restante = campInscRestanteAntes(r.playerId, f);
+  const restanteRedondeado = cfg ? roundUpTo(restante, cfg.redondeo) : restante;
+  const insc = Math.min(cuota, restanteRedondeado);
   return { arbitraje: arb, inscripcion: insc, total: arb+insc };
 }
 function rowSaldo(r, f){
@@ -912,6 +945,24 @@ function campMatchStats(){
   return { jugados: fechas.length, g, p, e, puntos, gf, gc, dg: gf-gc };
 }
 
+function campDayStats(f){
+  const s = { recaudado:0, efectivo:0, nequi:0, recArb:0, recInsc:0 };
+  f.rows.filter(r=>r.arrived).forEach(r=>{
+    const dio = r.dio||0;
+    s.recaudado += dio;
+    if(r.modo==='E') s.efectivo += dio;
+    if(r.modo==='N') s.nequi += dio;
+    if(r.isGK) return; // los arqueros se suman abajo
+    const deb = rowDebido(r,f);
+    const arbPagado = Math.min(dio, deb.arbitraje);
+    s.recArb += arbPagado;
+    s.recInsc += dio - arbPagado;
+  });
+  s.recArb += campGkArbCover(f);
+  s.recInsc += campGkExcedente(f);
+  return s;
+}
+
 function campTotals(){
   const cfg = campConfig();
   const fechas = campFechas();
@@ -922,12 +973,10 @@ function campTotals(){
 
   fechas.forEach(f=>{
     if(!cfg) return;
-    const arbPer = fechaArbitrajePorJugador(f);
     f.rows.forEach(r=>{
       if(!r.arrived || r.isGK) return;
-      const dio = r.dio||0;
-      // El arbitraje se cobra primero (es del día, no lleva registro), el resto va a inscripción
-      const aporteInsc = Math.max(0, dio - arbPer);
+      // El arbitraje se cobra primero (es del día), el resto va a inscripción
+      const aporteInsc = campAporteInscRow(r, f);
       const pl = players[r.playerId];
       if(pl){
         pl.insc += aporteInsc;
@@ -935,6 +984,7 @@ function campTotals(){
       }
       inscripcionRecaudadaTotal += aporteInsc;
     });
+    inscripcionRecaudadaTotal += campGkExcedente(f);
   });
 
   const quota = campPlayerInscripcionQuota();
@@ -2849,22 +2899,7 @@ function renderCampFechasTab(){
   const arrived = f.rows.filter(r=>r.arrived);
 
   if(f.phase==='jugando' && arrived.length>0){
-    let recaudado=0, efectivo=0, nequi=0, recArb=0, recInsc=0;
-    arrived.forEach(r=>{
-      const deb = rowDebido(r,f);
-      // Se cuenta TODO lo que dio el jugador, no solo hasta lo que "debía" ese día:
-      // si da de más, ese excedente es plata real recibida (abono adelantado a inscripción).
-      const dio = r.dio||0;
-      recaudado += dio;
-      if(r.modo==='E') efectivo += dio;
-      if(r.modo==='N') nequi += dio;
-      // El arbitraje se cobra primero (es del día, tope fijo); el resto de lo dado va a inscripción,
-      // incluso si excede la cuota del día (queda como abono a favor).
-      const arbPagado = Math.min(dio, deb.arbitraje);
-      const inscPagado = dio - arbPagado;
-      recArb += arbPagado;
-      recInsc += inscPagado;
-    });
+    const {recaudado, efectivo, nequi, recArb, recInsc} = campDayStats(f);
     html += `<div class="stats-strip">
       <div class="stat-chip gold"><div class="slabel">Total recaudado</div><div class="sval" id="campStatRecaudado">$${fmt(recaudado)}</div></div>
       <div class="stat-chip"><div class="slabel">Llegaron</div><div class="sval">${arrived.length}/${f.rows.length}</div></div>
@@ -2917,12 +2952,12 @@ function renderCampSheet(f, cellsLocked, showAdd){
       <td class="col-num sticky-col"><span class="rownum">${num}.</span></td>
       <td class="col-name sticky-col"><span class="rname">${icon} ${escapeHtml(r.name)}</span></td>
       <td class="col-ll"><button class="cell-btn ${r.arrived?'ll-on':''}" data-toggle-camp-arrived="${r.rowId}" ${cellsLocked?'disabled':''}>${r.arrived?'✓':''}</button></td>
-      <td class="col-arb"><span class="pago-val">${r.isGK?'—':(r.arrived?fmtK(deb.arbitraje):'—')}</span></td>
-      <td class="col-insc"><span class="pago-val">${r.isGK?'—':(r.arrived?fmtK(deb.inscripcion):'—')}</span></td>
-      <td class="col-total"><span class="pago-val" style="color:var(--gold); font-weight:700;">${r.isGK?'—':(r.arrived?fmtK(deb.total):'—')}</span></td>
-      <td class="col-dio"><input type="number" min="0" step="0.5" class="dio-input" data-camp-dio="${r.rowId}" value="${r.dio?fmtMiles(r.dio):''}" placeholder="0" ${cellsLocked||!r.arrived||r.isGK?'disabled':''}></td>
+      <td class="col-arb"><span class="pago-val" id="arb-${r.rowId}">${r.isGK?'—':(r.arrived?fmtK(deb.arbitraje):'—')}</span></td>
+      <td class="col-insc"><span class="pago-val" id="insc-${r.rowId}">${r.isGK?'—':(r.arrived?fmtK(deb.inscripcion):'—')}</span></td>
+      <td class="col-total"><span class="pago-val" id="total-${r.rowId}" style="color:var(--gold); font-weight:700;">${r.isGK?'—':(r.arrived?fmtK(deb.total):'—')}</span></td>
+      <td class="col-dio"><input type="number" min="0" step="0.5" class="dio-input" data-camp-dio="${r.rowId}" value="${r.dio?fmtMiles(r.dio):''}" placeholder="0" ${cellsLocked||!r.arrived?'disabled':''}></td>
       <td class="col-vta" id="saldo-${r.rowId}">${saldoHtml}</td>
-      <td class="col-md"><button class="cell-btn ${r.modo==='E'?'md-e':r.modo==='N'?'md-n':''}" data-cycle-camp-modo="${r.rowId}" ${cellsLocked||!r.arrived||r.isGK?'disabled':''}>${r.modo||'—'}</button></td>
+      <td class="col-md"><button class="cell-btn ${r.modo==='E'?'md-e':r.modo==='N'?'md-n':''}" data-cycle-camp-modo="${r.rowId}" ${cellsLocked||!r.arrived?'disabled':''}>${r.modo||'—'}</button></td>
     </tr>`;
   }
 
@@ -3529,18 +3564,7 @@ function wireCampRosterModal(){
 /* ================= CAMPEONATO: EVENTOS ================= */
 function updateCampLive(f){
   const arrived = f.rows.filter(r=>r.arrived);
-  let recaudado=0, efectivo=0, nequi=0, recArb=0, recInsc=0;
-  arrived.forEach(r=>{
-    const deb = rowDebido(r,f);
-    const dio = r.dio||0;
-    recaudado += dio;
-    if(r.modo==='E') efectivo += dio;
-    if(r.modo==='N') nequi += dio;
-    const arbPagado = Math.min(dio, deb.arbitraje);
-    const inscPagado = dio - arbPagado;
-    recArb += arbPagado;
-    recInsc += inscPagado;
-  });
+  const {recaudado, efectivo, nequi, recArb, recInsc} = campDayStats(f);
   const elR = document.getElementById('campStatRecaudado');
   const elE = document.getElementById('campStatEfectivo');
   const elN = document.getElementById('campStatNequi');
@@ -3555,9 +3579,15 @@ function updateCampLive(f){
   if(elBruto) elBruto.textContent = '$'+fmt(recArb+recInsc);
 
   f.rows.forEach(r=>{
+    const deb = rowDebido(r,f);
+    const pA = document.getElementById('arb-'+r.rowId);
+    const pI = document.getElementById('insc-'+r.rowId);
+    const pT = document.getElementById('total-'+r.rowId);
+    if(pA) pA.innerHTML = r.isGK?'—':(r.arrived?fmtK(deb.arbitraje):'—');
+    if(pI) pI.innerHTML = r.isGK?'—':(r.arrived?fmtK(deb.inscripcion):'—');
+    if(pT) pT.innerHTML = r.isGK?'—':(r.arrived?fmtK(deb.total):'—');
     const cell = document.getElementById('saldo-'+r.rowId);
     if(!cell) return;
-    const deb = rowDebido(r,f);
     const dio = r.dio||0;
     const saldo = dio - deb.total;
     let html;
