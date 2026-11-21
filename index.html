@@ -370,6 +370,8 @@
   .sabado-sheet table.sheet thead th{ padding:3.5px 3px; }
   .sabado-sheet table.sheet td{ padding:1.5px 3px; }
   .sabado-sheet .rownum{ font-size:8.5px; }
+  .sabado-sheet .rownum.num-btn{ cursor:pointer; display:inline-block; padding:4px 3px; margin:-4px -3px; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; transition:color .15s ease, text-shadow .15s ease; }
+  .sabado-sheet .rownum.num-conf{ color:#3B82F6; font-weight:700; text-shadow:0 0 8px rgba(59,130,246,0.6); }
   .sabado-sheet .rname{ font-size:10.5px; line-height:1.05; }
   .sabado-sheet .cell-btn{ width:17px; height:17px; }
   .sabado-sheet .dio-input{ padding:1px 3px; }
@@ -406,6 +408,10 @@
   .roster-row input[type=text]{ flex:1; min-width:0; padding:6px 7px; font-size:12.5px; }
   .roster-row .btn-xs{ flex:0 0 auto; padding:5px 7px; font-size:10.5px; white-space:nowrap; }
   .roster-row .btn-icon{ flex:0 0 auto; padding:5px 6px; font-size:11px; min-width:26px; }
+  /* Ventana Plantel a pantalla completa: acciones arriba, lista con scroll propio */
+  .modal.modal-roster{ max-width:100%; width:100%; height:100vh; height:100dvh; max-height:100dvh; border-radius:0; border:none; padding:12px 12px calc(14px + env(safe-area-inset-bottom,0px)); display:flex; flex-direction:column; overflow:hidden; }
+  .modal-roster .roster-head{ flex:0 0 auto; }
+  .modal-roster .roster-body{ flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; padding-bottom:12px; }
 
   .toast{position:fixed; bottom:88px; left:50%; transform:translateX(-50%); background:var(--surface-3); border:1px solid var(--win); color:var(--win); padding:8px 14px; border-radius:30px; font-size:12.5px; font-weight:600; z-index:200; opacity:0; pointer-events:none; transition:opacity .25s ease; box-shadow:0 0 16px rgba(0,245,160,0.3);}
   .toast.show{opacity:1;}
@@ -1540,7 +1546,7 @@ function renderSheet(w, cellsLocked, showAdd){
     }
 
     return `<tr class="${trClass}" data-row="${r.rowId}">
-      <td class="col-num sticky-col"><span class="rownum">${num}.</span></td>
+      <td class="col-num sticky-col"><span class="rownum ${showAdd?'num-btn':''} ${r.confirmado?'num-conf':''}" ${showAdd?`data-confirm="${r.rowId}" title="Tocar para marcar confirmado"`:''}>${num}.</span></td>
       <td class="col-name sticky-col"><span class="rname">${icon} ${escapeHtml(r.name)}</span></td>
       <td class="col-ll"><button class="cell-btn ${r.arrived?'ll-on':''}" data-toggle-arrived="${r.rowId}" ${cellsLocked?'disabled':''}>${r.arrived?'✓':''}</button></td>
       <td class="col-gp"><button class="cell-btn ${r.won===true?'gp-win':r.won===false?'gp-lose':''}" data-cycle-won="${r.rowId}" ${cellsLocked||!r.arrived?'disabled':''}>${r.won===true?'G':r.won===false?'P':'—'}</button></td>
@@ -1601,7 +1607,6 @@ function renderSheet(w, cellsLocked, showAdd){
   html += `</tbody></table></div>`;
   if(showAdd){
     html += `<div class="add-strip">
-      <button class="btn btn-outline btn-xs" id="pickFromRosterBtn">👥 Desde plantel</button>
       <button class="btn btn-outline btn-xs" id="downloadConvocadosBtn" title="Descargar convocados como imagen">🖼️⬇️</button>
       <input type="text" id="quickAddInput" placeholder="Jugador nuevo...">
       <select id="quickAddTag" class="btn btn-outline btn-xs">
@@ -1729,32 +1734,35 @@ function rosterListHtml(w){
 function rosterEditorModal(){
   const w = getCurrentWeek();
   const convocados = w ? w.rows.filter(r=>!r.waitlist).map(r=>roster().find(p=>p.id===r.playerId)).filter(p=>p && p.phone) : [];
-  let html = `<div class="modal-bg" id="modalBg"><div class="modal">
-    <h3>Plantel · ${modeInfo().tabLabel}</h3>
-    <p>${w ? 'Toca "+ Hoy" para convocar a alguien al partido activo.' : 'Crea un partido en la pestaña Partido para poder convocar desde aquí.'}</p>
-    <div id="bulkReminderBox" style="margin-bottom:10px;">
-      ${w ? (convocados.length>0
-        ? `<button class="btn btn-wsp btn-block" id="bulkWspBtn">📢 Recordar a todos los convocados (${convocados.length})</button>`
-        : `<p style="font-size:11px;color:var(--chalk-dim);">Agrega números de WhatsApp a los convocados de hoy para poder recordarles a todos de una.</p>`)
-      : ''}
+  return `<div class="modal-bg" id="modalBg"><div class="modal modal-roster">
+    <div class="roster-head">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px;">
+        <h3 style="margin:0;">Plantel · ${modeInfo().tabLabel}</h3>
+        <button class="btn btn-gold btn-xs" id="closeRosterBtn" style="min-width:76px;">✓ Listo</button>
+      </div>
+      <p style="margin:0 0 8px; font-size:11.5px;">${w ? 'Toca "+ Hoy" para convocar a alguien al partido activo.' : 'Crea un partido en la pestaña Partido para poder convocar desde aquí.'}</p>
+      <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+        <input type="text" id="rosterAddInput" placeholder="Nuevo jugador..." style="flex:1; min-width:0;">
+        <select id="rosterAddTag" class="btn btn-outline btn-xs">
+          <option value="normal">⚽🏃 Normal</option>
+          <option value="pro">🥇🏆 Pro</option>
+          <option value="gk">🥅 Arq.</option>
+        </select>
+        <button class="btn btn-gold btn-xs" id="rosterAddBtn" style="min-width:64px;">+ Agregar</button>
+      </div>
+      <input type="text" id="rosterSearch" placeholder="Buscar..." style="width:100%;">
     </div>
-    <input type="text" id="rosterSearch" placeholder="Buscar..." style="width:100%; margin-bottom:10px;">
-    <div id="rosterList">${rosterListHtml(w)}</div>
-    ${roster().length===0 ? `<p style="color:var(--chalk-dim); font-size:12px; padding:8px 0;">Todavía no hay jugadores en el plantel.</p>` : ''}
-    <div class="add-strip" style="border:none; padding:10px 0 0; background:none;">
-      <input type="text" id="rosterAddInput" placeholder="Nuevo jugador...">
-      <select id="rosterAddTag" class="btn btn-outline btn-xs">
-        <option value="normal">⚽🏃 Normal</option>
-        <option value="pro">🥇🏆 Pro</option>
-        <option value="gk">🥅 Arq.</option>
-      </select>
-      <button class="btn btn-gold btn-xs" id="rosterAddBtn">+</button>
-    </div>
-    <div class="modal-actions">
-      <button class="btn btn-gold btn-block" id="closeRosterBtn">Listo</button>
+    <div class="roster-body">
+      <div id="bulkReminderBox" style="margin:10px 0;">
+        ${w ? (convocados.length>0
+          ? `<button class="btn btn-wsp btn-block" id="bulkWspBtn">📢 Recordar a todos los convocados (${convocados.length})</button>`
+          : `<p style="font-size:11px;color:var(--chalk-dim);margin:0;">Agrega números de WhatsApp a los convocados de hoy para poder recordarles a todos de una.</p>`)
+        : ''}
+      </div>
+      <div id="rosterList">${rosterListHtml(w)}</div>
+      ${roster().length===0 ? `<p style="color:var(--chalk-dim); font-size:12px; padding:8px 0;">Todavía no hay jugadores en el plantel.</p>` : ''}
     </div>
   </div></div>`;
-  return html;
 }
 
 function escapeHtml(s){ return (s||'').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
@@ -2177,13 +2185,6 @@ function wireEvents(){
   const editRosterBtn = q('#editRosterBtn');
   if(editRosterBtn) editRosterBtn.onclick = ()=>{ openModal(rosterEditorModal()); wireRosterModal(); };
 
-  const pickFromRosterBtn = q('#pickFromRosterBtn');
-  if(pickFromRosterBtn) pickFromRosterBtn.onclick = ()=>{
-    const w = getCurrentWeek();
-    openModal(weekPlayerPickerModal(w));
-    wirePickerModal(w);
-  };
-
   const downloadConvocadosBtn = q('#downloadConvocadosBtn');
   if(downloadConvocadosBtn) downloadConvocadosBtn.onclick = downloadConvocadosSabado;
 
@@ -2365,6 +2366,15 @@ function wireEvents(){
       btn.onclick = (e)=>{ e.stopPropagation(); openQuitarEsperaModal(btn.dataset.waitQuit); };
     });
   }
+  qa('[data-confirm]').forEach(el=>{
+    el.onclick = ()=>{
+      const w = getCurrentWeek();
+      const r = w && w.rows.find(x=>x.rowId===el.dataset.confirm);
+      if(!r) return;
+      r.confirmado = !r.confirmado;
+      saveData(); render();
+    };
+  });
   qa('[data-toggle-arrived]').forEach(btn=>{
     btn.onclick = ()=>{
       const w = getCurrentWeek();
