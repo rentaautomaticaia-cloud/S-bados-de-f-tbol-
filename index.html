@@ -3038,8 +3038,10 @@ function renderCampFinanzas(){
   });
   sortedPlayers.forEach(p=>{
     const falta = p.debeInsc; // positivo = debe, negativo = a favor
-    const faltaColor = falta>0 ? 'var(--lose)' : falta<0 ? 'var(--win)' : 'var(--chalk-dim)';
-    const faltaTxt = p.archived ? '—' : (falta>0 ? '-$'+fmt(falta) : falta<0 ? '+$'+fmt(-falta) : '$0');
+    // Si la inscripción total ya se recaudó completa, lo que le faltaba a alguien queda "Cubierto"
+    const cubierto = !p.archived && falta>0 && t.inscripcionTotal>0 && t.inscripcionPendienteTotal<=0;
+    const faltaColor = cubierto ? 'var(--cyan)' : falta>0 ? 'var(--lose)' : falta<0 ? 'var(--win)' : 'var(--chalk-dim)';
+    const faltaTxt = p.archived ? '—' : (cubierto ? '✓ Cubierto' : falta>0 ? '-$'+fmt(falta) : falta<0 ? '+$'+fmt(-falta) : '$0');
     const sinFechas = p.fechasJugadas===0;
     html += `<tr class="${p.isGK?'row-gk':''}" style="${p.archived?'opacity:0.55;':''}">
       <td class="col-name sticky-col"><span class="rname">${p.isGK?'🥅 ':'⚽ '}${escapeHtml(p.name)}${p.archived?' <span style="color:var(--chalk-dim);font-weight:400;font-size:9px;">(archivado)</span>':(sinFechas && !p.isGK?' <span style="color:var(--chalk-dim);font-weight:400;font-size:9px;">(no ha pagado)</span>':'')}</span></td>
@@ -3390,6 +3392,11 @@ function openCampArchiveConfirm(p){
   box.addEventListener('click', (e)=>{ if(e.target.id==='campArchiveConfirmBg') box.remove(); });
   box.querySelector('#campArchiveConfirm').onclick = ()=>{
     p.archived = true;
+    const fAct = getCurrentFecha();
+    if(fAct){
+      // Si todavía no llegó ni pagó, sale de la fecha actual; si ya tiene movimientos, se conserva su fila.
+      fAct.rows = fAct.rows.filter(r=> r.playerId!==p.id || r.arrived || (r.dio||0)>0);
+    }
     saveData();
     box.remove();
     reopenCampRosterModal();
@@ -3471,9 +3478,19 @@ function wireCampRosterModal(){
         const p = roster().find(x=>x.id===btn.dataset.campRosterRestore);
         if(!p) return;
         p.archived = false;
+        let msg = 'Jugador restaurado ↩';
+        const fAct = getCurrentFecha();
+        if(fAct && !fAct.rows.some(r=>r.playerId===p.id)){
+          if(canAddToWeek(fAct, p.isGK)){
+            fAct.rows.push(makeCampRow(p));
+            msg = 'Jugador restaurado y convocado ↩';
+          } else {
+            msg = 'Restaurado, pero la fecha está llena';
+          }
+        }
         saveData();
         reopenCampRosterModal();
-        showToast('Jugador restaurado ↩');
+        showToast(msg);
       };
     });
     qa('[data-camp-roster-hard-delete]').forEach(btn=>{
@@ -3557,7 +3574,13 @@ function wireCampRosterModal(){
     const name = (inp.value||'').trim();
     if(!name) return;
     const isGK = q('#campRosterAddGK').checked;
-    roster().push({id:uid(), name, isGK});
+    const prev = roster().find(p=>p.name.toLowerCase()===name.toLowerCase());
+    if(prev){
+      if(prev.archived){ prev.archived = false; showToast('Jugador restaurado ↩'); }
+      else { showToast('Ese jugador ya está en el plantel'); return; }
+    } else {
+      roster().push({id:uid(), name, isGK});
+    }
     saveData();
     closeModal();
     openModal(campRosterEditorModal());
@@ -3855,7 +3878,10 @@ function wireCampeonatoEvents(){
     }
     let rp = roster().find(p=>p.name.toLowerCase()===name.toLowerCase());
     if(!rp){ rp = {id:uid(), name, isGK}; roster().push(rp); }
-    f.rows.push(makeCampRow(rp, {arrived:true}));
+    else if(rp.archived){ rp.archived = false; showToast('Jugador restaurado ↩'); }
+    const ya = f.rows.find(r=>r.playerId===rp.id);
+    if(ya){ ya.arrived = true; }
+    else { f.rows.push(makeCampRow(rp, {arrived:true})); }
     saveData(); render();
     setTimeout(()=>{ const i=q('#campQuickAddInput'); if(i) i.focus(); }, 0);
   }
